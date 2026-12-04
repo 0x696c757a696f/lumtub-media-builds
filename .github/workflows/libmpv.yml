@@ -208,6 +208,11 @@ jobs:
         run: |
           set -euo pipefail
           cd dist
+          # The Android artifact keeps the folders of the container's paths
+          # (two patterns); every release file goes at the top.
+          find . -mindepth 2 -type f -exec mv -n -t . -- {} +
+          find . -mindepth 1 -type d -empty -delete
+          ls -l
           # A forced run of a released commit adds only the files the release
           # lacks (a platform built for the first time); the files already
           # there, which Lumtub pins by checksum, stay as they are.
