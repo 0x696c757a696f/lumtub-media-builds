@@ -58,13 +58,15 @@ jobs:
           link-to-sdk: true
           ndk-version: r30
 
+      # Into the workspace: in a container job runner.temp names the host's
+      # folder, not the container's, and the artifact kept the full path.
       - name: Build
-        run: libmpv/android/build.sh "$RUNNER_TEMP/out" "$TAG"
+        run: libmpv/android/build.sh out "$TAG"
 
       - uses: actions/upload-artifact@v7
         with:
           name: libmpv-android-${{ inputs.tag }}
           path: |
-            ${{ runner.temp }}/out/*.jar
-            ${{ runner.temp }}/out/*-versions.txt
+            out/*.jar
+            out/*-versions.txt
           if-no-files-found: error
