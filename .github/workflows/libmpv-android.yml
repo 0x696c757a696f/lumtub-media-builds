@@ -1,5 +1,8 @@
 name: libmpv android
 
+# libmpv for Lumtub's Android app (arm64-v8a, armeabi-v7a, x86_64, x86),
+# built from the mpv commit libmpv.yml picked; see libmpv/android/build.sh.
+
 on:
   workflow_call:
     inputs:
@@ -14,7 +17,54 @@ permissions:
   contents: read
 
 jobs:
-  placeholder:
+  build:
+    name: Build
     runs-on: ubuntu-24.04
+    # The build scripts are made for Debian with backported meson.
+    container: docker.io/debian:bookworm-slim
+    timeout-minutes: 150
+    defaults:
+      run:
+        shell: bash
+    env:
+      MPV_REF: ${{ inputs.mpv_commit }}
+      TAG: ${{ inputs.tag }}
     steps:
-      - run: echo "libmpv android ${{ inputs.mpv_commit }}"
+      - name: Install build tools
+        run: |
+          set -euo pipefail
+          echo 'Acquire::Retries "5";' > /etc/apt/apt.conf.d/80retries
+          echo "deb http://deb.debian.org/debian bookworm-backports main" > /etc/apt/sources.list.d/bookworm-backports.list
+          apt-get update -qq
+          apt-get install -y -qq --no-install-recommends ca-certificates git curl wget unzip zip gcc-multilib libc-dev make automake \
+            pkg-config libtool nasm python3-jsonschema python3-jinja2 python3-pip binutils file > /dev/null
+          apt-get install -y -qq --no-install-recommends -t bookworm-backports meson > /dev/null
+          meson --version
+
+      - uses: actions/checkout@v7
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v6
+        with:
+          java-version: '17'
+          distribution: 'temurin'
+
+      - name: Set up the Android SDK
+        uses: android-actions/setup-android@v4
+
+      - name: Set up the Android NDK
+        uses: nttld/setup-ndk@v1
+        with:
+          link-to-sdk: true
+          ndk-version: r30
+
+      - name: Build
+        run: libmpv/android/build.sh "$RUNNER_TEMP/out" "$TAG"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: libmpv-android-${{ inputs.tag }}
+          path: |
+            ${{ runner.temp }}/out/*.jar
+            ${{ runner.temp }}/out/*-versions.txt
+          if-no-files-found: error
