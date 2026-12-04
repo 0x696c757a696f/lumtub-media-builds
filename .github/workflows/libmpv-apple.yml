@@ -1,5 +1,10 @@
 name: libmpv apple
 
+# libmpv for Lumtub's macOS app (arm64 and x86_64 in one universal static
+# library, with the libplacebo it needs), built from the mpv commit
+# libmpv.yml picked; see libmpv/apple/build.sh. Lumtub links it with the
+# other libraries of the MPVKit release sources.env names.
+
 on:
   workflow_call:
     inputs:
@@ -14,7 +19,32 @@ permissions:
   contents: read
 
 jobs:
-  placeholder:
-    runs-on: ubuntu-24.04
+  build:
+    name: macOS
+    # Intel runners: Apple silicon ones were often unavailable for hours.
+    # Both architectures are built on either.
+    runs-on: macos-15-intel
+    timeout-minutes: 120
+    env:
+      MPV_REF: ${{ inputs.mpv_commit }}
+      TAG: ${{ inputs.tag }}
     steps:
-      - run: echo "libmpv apple ${{ inputs.mpv_commit }}"
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Build
+        run: libmpv/apple/build.sh "$RUNNER_TEMP/out/libmpv-macos-universal-$TAG"
+
+      - name: Package
+        run: |
+          set -euo pipefail
+          name="libmpv-macos-universal-$TAG"
+          tar -C "$RUNNER_TEMP/out" -czf "$RUNNER_TEMP/out/$name.tar.gz" "$name"
+          shasum -a 256 "$RUNNER_TEMP/out/$name.tar.gz"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: libmpv-macos-universal-${{ inputs.tag }}
+          path: ${{ runner.temp }}/out/libmpv-macos-universal-${{ inputs.tag }}.tar.gz
+          if-no-files-found: error
