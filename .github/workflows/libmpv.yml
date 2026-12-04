@@ -208,6 +208,29 @@ jobs:
         run: |
           set -euo pipefail
           cd dist
+          # A forced run of a released commit adds only the files the release
+          # lacks (a platform built for the first time); the files already
+          # there, which Lumtub pins by checksum, stay as they are.
+          if gh release view "$TAG" -R "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            have=$(gh release view "$TAG" -R "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name')
+            gh release download "$TAG" -R "$GITHUB_REPOSITORY" -p SHA256SUMS -O ../SHA256SUMS
+            added=()
+            for file in *; do
+              if ! grep -qxF -- "$file" <<< "$have"; then
+                added+=("$file")
+                sha256sum -- "$file" >> ../SHA256SUMS
+              fi
+            done
+            if [ ${#added[@]} = 0 ]; then
+              echo "$TAG has every file already."
+              exit 0
+            fi
+            echo "Adding to $TAG: ${added[*]}"
+            gh release upload "$TAG" -R "$GITHUB_REPOSITORY" -- "${added[@]}"
+            cp ../SHA256SUMS SHA256SUMS
+            gh release upload "$TAG" -R "$GITHUB_REPOSITORY" --clobber -- SHA256SUMS
+            exit 0
+          fi
           sha256sum -- * > SHA256SUMS
           {
             echo "libmpv built from mpv commit [\`${COMMIT:0:9}\`](https://github.com/mpv-player/mpv/commit/$COMMIT)."
