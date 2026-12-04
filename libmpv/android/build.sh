@@ -33,10 +33,14 @@ git -C "$src" checkout -q FETCH_HEAD
 [ "$(git -C "$src" rev-parse HEAD)" = "$ANDROID_BUILDSCRIPTS_REF" ] || { echo "Build scripts commit mismatch" >&2; exit 1; }
 
 cd "$src/buildscripts"
-# mpv at the commit being built; download-deps.sh checks out and verifies
-# v_mpv, so the pin moves in one place.
-grep -q '^v_mpv=' include/depinfo.sh || { echo "No v_mpv in depinfo.sh" >&2; exit 1; }
-sed -i "s/^v_mpv=.*/v_mpv=$MPV_REF/" include/depinfo.sh
+# mpv at the commit being built, and the libplacebo it needs;
+# download-deps.sh checks out and verifies v_mpv and v_libplacebo, so each
+# pin moves in one place.
+[[ $ANDROID_LIBPLACEBO_COMMIT =~ ^[0-9a-f]{40}$ ]] || { echo "ANDROID_LIBPLACEBO_COMMIT must be a full commit" >&2; exit 1; }
+for pin in v_mpv v_libplacebo; do
+  grep -q "^$pin=" include/depinfo.sh || { echo "No $pin in depinfo.sh" >&2; exit 1; }
+done
+sed -i -e "s/^v_mpv=.*/v_mpv=$MPV_REF/" -e "s/^v_libplacebo=.*/v_libplacebo=$ANDROID_LIBPLACEBO_COMMIT/" include/depinfo.sh
 # Run as the container's root without sudo, with the SDK from the
 # environment, and keep the patches applied on a fresh clone.
 sed -i -e 's/sudo //g' -e 's/sudo$//' ./*.sh include/*.sh scripts/*.sh
