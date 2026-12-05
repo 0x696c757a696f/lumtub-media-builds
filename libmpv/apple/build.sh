@@ -14,7 +14,8 @@
 #   and mpv master needs libplacebo 7.387 or newer;
 # - FFmpeg and every other library come from that MPVKit release's prebuilt
 #   archives, so they match the ones Lumtub links;
-# - only macOS is built, mpv as a library only (no mpv player), LGPL.
+# - only macOS is built, mpv as a library only (no mpv player), LGPL;
+# - Lumtub's avfoundation video output (patch/) is added, for HDR.
 #
 # Leaves <output folder>/lib/libmpv.a and lib/libplacebo.a (universal),
 # include/mpv/*.h and versions.txt.
@@ -148,6 +149,13 @@ git -C "$mpv_src" remote add origin https://github.com/mpv-player/mpv.git
 git -C "$mpv_src" fetch -q --depth 1 origin "$MPV_REF"
 git -C "$mpv_src" checkout -q FETCH_HEAD
 git -C "$mpv_src" apply "$kit/Sources/BuildScripts/patch/libmpv/0002-revert-build-static.patch"
+# Lumtub's avfoundation video output (a copy of Lumtub's
+# vendor/media_kit_libs_ios_video/ios/patch/0004; keep the two the same):
+# the picture goes to an AVSampleBufferDisplayLayer, which macOS shows as
+# HDR (EDR) on a screen that can.
+for patch in "$here"/patch/*.patch; do
+  git -C "$mpv_src" apply "$patch"
+done
 
 placebo_src=$kit/dist/libplacebo-$placebo_version
 git -c advice.detachedHead=false clone -q --depth 1 --recurse-submodules --shallow-submodules \
@@ -174,6 +182,10 @@ cp -R dist/libmpv/macos/thin/arm64/include/mpv "$out/include/mpv"
 # would take nm's broken pipe for a missing symbol.
 if ! nm "$out/lib/libmpv.a" 2> /dev/null | grep '_render_backend_gpu_next' > /dev/null; then
   echo "libmpv.a has no gpu-next render backend" >&2
+  exit 1
+fi
+if ! nm "$out/lib/libmpv.a" 2> /dev/null | grep '_video_out_avfoundation' > /dev/null; then
+  echo "libmpv.a has no avfoundation video output" >&2
   exit 1
 fi
 grep -q MPV_RENDER_PARAM_RENDERER "$out/include/mpv/render.h" || { echo "render.h has no MPV_RENDER_PARAM_RENDERER" >&2; exit 1; }
