@@ -1,0 +1,49 @@
+diff --git a/libavcodec/mediacodecdec.c b/libavcodec/mediacodecdec.c
+index 89f8ed5..34417d0 100644
+--- a/libavcodec/mediacodecdec.c
++++ b/libavcodec/mediacodecdec.c
+@@ -307,6 +307,36 @@ static int common_set_extradata(AVCodecContext *avctx, FFAMediaFormat *format)
+ }
+ #endif
+ 
++/* Tells the decoder the picture's colours. A decoder that draws into a
++ * surface hands the dataspace to the system, which shows a picture with
++ * none named with the BT.601 matrix: HD video, which is BT.709, then
++ * comes out warm and too red. What the container names is passed on;
++ * what it leaves out is what players assume: BT.709 from 1280 wide or
++ * more than 576 lines, BT.601 below, limited range, SDR. Decoders take
++ * these only where the stream itself names nothing. */
++static void mediacodec_set_colour(AVCodecContext *avctx, FFAMediaFormat *format)
++{
++    int range = ff_AMediaFormatColorRange_from_AVColorRange(avctx->color_range);
++    int standard = ff_AMediaFormatColorStandard_from_AVColorSpace(avctx->colorspace);
++    int transfer = ff_AMediaFormatColorTransfer_from_AVColorTransfer(avctx->color_trc);
++
++    if (avctx->colorspace == AVCOL_SPC_UNSPECIFIED)
++        standard = avctx->width >= 1280 || avctx->height > 576 ? COLOR_STANDARD_BT709 :
++                   avctx->height == 576 ? COLOR_STANDARD_BT601_PAL :
++                                          COLOR_STANDARD_BT601_NTSC;
++    if (avctx->color_range == AVCOL_RANGE_UNSPECIFIED)
++        range = COLOR_RANGE_LIMITED;
++    if (avctx->color_trc == AVCOL_TRC_UNSPECIFIED)
++        transfer = COLOR_TRANSFER_SDR_VIDEO;
++
++    if (range != COLOR_RANGE_UNSPECIFIED)
++        ff_AMediaFormat_setInt32(format, "color-range", range);
++    if (standard != COLOR_STANDARD_UNSPECIFIED)
++        ff_AMediaFormat_setInt32(format, "color-standard", standard);
++    if (transfer != COLOR_TRANSFER_UNSPECIFIED)
++        ff_AMediaFormat_setInt32(format, "color-transfer", transfer);
++}
++
+ static av_cold int mediacodec_decode_init(AVCodecContext *avctx)
+ {
+     int ret;
+@@ -436,6 +466,7 @@ static av_cold int mediacodec_decode_init(AVCodecContext *avctx)
+     if (avctx->codec_type == AVMEDIA_TYPE_VIDEO) {
+         ff_AMediaFormat_setInt32(format, "width", avctx->width);
+         ff_AMediaFormat_setInt32(format, "height", avctx->height);
++        mediacodec_set_colour(avctx, format);
+     } else {
+         ff_AMediaFormat_setInt32(format, "channel-count", avctx->ch_layout.nb_channels);
+         ff_AMediaFormat_setInt32(format, "sample-rate", avctx->sample_rate);
