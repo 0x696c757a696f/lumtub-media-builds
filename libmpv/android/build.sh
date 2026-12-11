@@ -49,6 +49,13 @@ sed -i '/git reset --hard/d' patch.sh
 mkdir -p sdk
 ln -sfn "$ANDROID_HOME" sdk/android-sdk-linux
 chmod +x ./*.sh include/*.sh scripts/*.sh
+# Lumtub's own patches go with the scripts' (patch.sh applies
+# patches/<dep>/* to deps/<dep>).
+for dir in "$here"/patches/*/; do
+  dep=$(basename "$dir")
+  mkdir -p "patches/$dep"
+  cp "$dir"*.patch "patches/$dep/"
+done
 ./bundle_default.sh
 
 abis=(arm64-v8a armeabi-v7a x86_64 x86)
