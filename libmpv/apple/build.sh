@@ -29,8 +29,19 @@ source "$here/../sources.env"
 [[ $MPV_REF =~ ^[0-9a-f]{40}$ ]] || { echo "MPV_REF must be a full commit: $MPV_REF" >&2; exit 1; }
 [[ $MPVKIT_COMMIT =~ ^[0-9a-f]{40}$ ]] || { echo "MPVKIT_COMMIT must be a full commit" >&2; exit 1; }
 [[ $LIBPLACEBO_REF =~ ^v[0-9.]+$ ]] || { echo "Unexpected LIBPLACEBO_REF: $LIBPLACEBO_REF" >&2; exit 1; }
+MESON_VERSION=1.9.1
+MESON_SHA256=f824ab770c041a202f532f69e114c971918ed2daff7ea56583d80642564598d0
 
-for tool in meson ninja pkg-config wget; do
+# Homebrew's meson pulls in a Python whose links clash with the runner's own
+# (brew link fails on bin/idle3.15), so meson comes from PyPI in a venv.
+if ! command -v meson > /dev/null; then
+  venv=$(mktemp -d)
+  python3 -m venv "$venv"
+  echo "meson==$MESON_VERSION --hash=sha256:$MESON_SHA256" > "$venv/requirements.txt"
+  "$venv/bin/pip" install --quiet --only-binary :all: --require-hashes -r "$venv/requirements.txt"
+  export PATH="$venv/bin:$PATH"
+fi
+for tool in ninja pkg-config wget; do
   command -v "$tool" > /dev/null || brew install "$tool"
 done
 
