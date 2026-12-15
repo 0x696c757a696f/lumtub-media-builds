@@ -25,6 +25,7 @@ fetch mbedtls https://github.com/Mbed-TLS/mbedtls.git "$MBEDTLS_REF"
 fetch luajit https://github.com/LuaJIT/LuaJIT.git "$LUAJIT_REF"
 fetch curl https://github.com/curl/curl.git "$CURL_REF"
 fetch nv-codec-headers https://github.com/FFmpeg/nv-codec-headers.git "$NVCODEC_REF"
+fetch vulkan-headers https://github.com/KhronosGroup/Vulkan-Headers.git "$VULKAN_HEADERS_REF"
 fetch libdrm https://gitlab.freedesktop.org/mesa/drm.git "$LIBDRM_REF"
 fetch libdisplay-info https://gitlab.freedesktop.org/emersion/libdisplay-info.git "$LIBDISPLAY_INFO_REF"
 fetch wayland https://gitlab.freedesktop.org/wayland/wayland.git "$WAYLAND_REF"
@@ -74,6 +75,13 @@ meson_static "$src/libplacebo" -Dvulkan=disabled -Dshaderc=disabled -Dglslang=di
 
 make -C "$src/nv-codec-headers" PREFIX="$prefix" install > /dev/null
 
+# Vulkan Video decoding (hwdec vulkan-copy), a fallback where VA-API and
+# NVDEC are missing or broken. Headers only: FFmpeg opens libvulkan.so.1
+# itself when that decoder is picked, so libmpv needs no Vulkan loader.
+cmake -S "$src/vulkan-headers" -B "$src/vulkan-headers/build" -G Ninja \
+  -DCMAKE_INSTALL_PREFIX="$prefix" -DVULKAN_HEADERS_ENABLE_MODULE=OFF
+ninja -C "$src/vulkan-headers/build" install > /dev/null
+
 # shellcheck source=../ffmpeg.sh
 source "$here/../ffmpeg.sh"
 mapfile -t common < <(ffmpeg_common_options "$src/ffmpeg/configure" | tr ' ' '\n')
@@ -88,6 +96,8 @@ mkdir -p "$src/ffmpeg/build"
   --enable-ffnvcodec --enable-nvdec \
   --enable-hwaccel=h264_nvdec --enable-hwaccel=hevc_nvdec --enable-hwaccel=vp8_nvdec --enable-hwaccel=vp9_nvdec \
   --enable-hwaccel=av1_nvdec --enable-hwaccel=mpeg2_nvdec --enable-hwaccel=vc1_nvdec \
+  --enable-vulkan --enable-hwaccel=h264_vulkan --enable-hwaccel=hevc_vulkan --enable-hwaccel=av1_vulkan \
+  --enable-hwaccel=vp9_vulkan \
   --extra-cflags="$CFLAGS -I$prefix/include" --extra-ldflags="-L$prefix/lib")
 make -C "$src/ffmpeg/build" -j"$jobs"
 make -C "$src/ffmpeg/build" install
@@ -97,6 +107,7 @@ mkdir -p "$prefix/licenses"
 lic() { local name=$1; shift; for f in "$@"; do [[ -f $f ]] && { cp "$f" "$prefix/licenses/$name-$(basename "$f")"; return; }; done; echo "no license file for $name" >&2; exit 1; }
 lic ffmpeg "$src/ffmpeg/COPYING.LGPLv3"
 lic nv-codec-headers "$src/nv-codec-headers/include/ffnvcodec/dynlink_loader.h"
+lic vulkan-headers "$src/vulkan-headers/LICENSE.md"
 lic dav1d "$src/dav1d/COPYING"
 lic libass "$src/libass/COPYING"
 lic libplacebo "$src/libplacebo/LICENSE"
