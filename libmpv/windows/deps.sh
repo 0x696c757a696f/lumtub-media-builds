@@ -82,8 +82,10 @@ ninja -C "$src/curl/build" -j"$jobs" install
 
 # LuaJIT (mpv's ytdl_hook is Lua): its Makefile builds the host tools with
 # the build machine's compiler and the library with the cross compiler.
-# Installed by hand: `make install` expects a Unix target.
-make -C "$src/luajit/src" -j"$jobs" amalg HOST_CC=gcc CROSS="$triple-" TARGET_SYS=Windows \
+# Installed by hand: `make install` expects a Unix target. One goal only:
+# `amalg` next to `libluajit.a` runs two makes that write the same generated
+# headers at once. LJCORE_O is what `amalg` sets.
+make -C "$src/luajit/src" -j"$jobs" LJCORE_O=ljamalg.o HOST_CC=gcc CROSS="$triple-" TARGET_SYS=Windows \
   BUILDMODE=static CC=clang STATIC_CC="$triple-clang" DYNAMIC_CC="$triple-clang" TARGET_LD="$triple-clang" \
   TARGET_AR="llvm-ar rcus" TARGET_STRIP=llvm-strip XCFLAGS= CFLAGS="$CFLAGS" libluajit.a
 mkdir -p "$prefix/include/luajit-2.1"
