@@ -1,9 +1,9 @@
 name: libmpv apple
 
 # libmpv for Lumtub's macOS app (arm64 and x86_64 in one universal static
-# library, with the libplacebo it needs), built from the mpv commit
-# libmpv.yml picked; see libmpv/apple/build.sh. Lumtub links it with the
-# other libraries of the MPVKit release sources.env names.
+# library, with the libplacebo it needs and our own slim FFmpeg), built from
+# the mpv commit libmpv.yml picked; see libmpv/apple/build.sh. Lumtub links
+# it with the other libraries of the MPVKit release sources.env names.
 
 on:
   workflow_call:

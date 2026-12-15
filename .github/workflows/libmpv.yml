@@ -1,8 +1,8 @@
 name: libmpv
 run-name: "libmpv ${{ inputs.mpv_ref || 'master' }}${{ (inputs.release || github.event_name == 'schedule') && ' (release)' || '' }}"
 
-# libmpv for Lumtub (Linux, Android and macOS), following mpv's master
-# branch the way zhongfly/mpv-winbuild does for Windows, but once a day: the
+# libmpv for Lumtub (Linux, Windows, Android and macOS), following mpv's
+# master branch the way zhongfly/mpv-winbuild does, but once a day: the
 # newest mpv commit is compared with the releases here, a new commit is built
 # on every platform, and a run where all builds succeed is published together.
 # Releases older than 30 days are removed, the newest few always stay.
@@ -135,7 +135,7 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: /opt/libmpv-work/prefix
-          key: libmpv-deps-${{ env.FLAVOR }}-${{ hashFiles('libmpv/sources.env', 'libmpv/linux/common.sh', 'libmpv/linux/deps.sh') }}
+          key: libmpv-deps-${{ env.FLAVOR }}-${{ hashFiles('libmpv/sources.env', 'libmpv/fetch.sh', 'libmpv/ffmpeg.sh', 'libmpv/linux/common.sh', 'libmpv/linux/deps.sh') }}
 
       - name: Restore compiler cache
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -166,6 +166,144 @@ jobs:
           path: ${{ runner.temp }}/out/${{ steps.package.outputs.name }}.tar.gz
           if-no-files-found: error
 
+  windows:
+    name: Windows ${{ matrix.flavor }}
+    needs: params
+    if: needs.params.outputs.build == 'true'
+    # Cross-compiled with llvm-mingw (libmpv/windows/build.sh); all three
+    # on the same x86_64 Linux runner type.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            flavor: x86_64
+          - arch: x86_64
+            level: v3
+            flavor: x86_64-v3
+          - arch: aarch64
+            flavor: aarch64
+    env:
+      MPV_REF: ${{ needs.params.outputs.commit }}
+      TAG: ${{ needs.params.outputs.tag }}
+      ARCH: ${{ matrix.arch }}
+      LEVEL: ${{ matrix.level }}
+      FLAVOR: ${{ matrix.flavor }}
+      # A fixed path: the cached prefix's pkg-config files name it.
+      WORK: /opt/libmpv-windows
+      MESON_VERSION: 1.9.1
+      MESON_SHA256: f824ab770c041a202f532f69e114c971918ed2daff7ea56583d80642564598d0
+    steps:
+      - name: Install build tools
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends ninja-build nasm cmake pkg-config p7zip-full > /dev/null
+          echo "meson==$MESON_VERSION --hash=sha256:$MESON_SHA256" > "$RUNNER_TEMP/meson.txt"
+          python3 -m pip install --quiet --user --only-binary :all: --require-hashes -r "$RUNNER_TEMP/meson.txt"
+          meson --version
+          sudo install -d -o "$(id -u)" -g "$(id -g)" "$WORK"
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Everything but mpv is a pinned release: built once per change of the
+      # scripts or sources.env, then restored.
+      - name: Restore dependencies
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: /opt/libmpv-windows/prefix
+          key: libmpv-windows-deps-${{ matrix.flavor }}-${{ hashFiles('libmpv/sources.env', 'libmpv/fetch.sh', 'libmpv/ffmpeg.sh', 'libmpv/windows/common.sh', 'libmpv/windows/deps.sh') }}
+
+      - name: Build
+        run: |
+          set -euo pipefail
+          read -ra level <<< "$LEVEL"
+          libmpv/windows/build.sh "$ARCH" "$RUNNER_TEMP/out" "${level[@]}"
+
+      - name: Package
+        id: package
+        run: |
+          set -euo pipefail
+          name="libmpv-windows-$FLAVOR-$TAG"
+          # The files at the top, as in the mpv-dev archives Lumtub took
+          # before; 7z because the app's own libmpv update reads 7z.
+          (cd "$RUNNER_TEMP/out/pkg" && 7z a -t7z -m0=lzma2 -mx=9 -bd "$RUNNER_TEMP/out/$name.7z" . > /dev/null)
+          ls -l "$RUNNER_TEMP/out/pkg" "$RUNNER_TEMP/out/$name.7z"
+          sha256sum "$RUNNER_TEMP/out/$name.7z"
+          echo "name=$name" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ steps.package.outputs.name }}
+          path: ${{ runner.temp }}/out/${{ steps.package.outputs.name }}.7z
+          if-no-files-found: error
+
+      # Short clips in the formats YouTube serves, for check.exe.
+      - name: Make the check's clips
+        run: |
+          set -euo pipefail
+          sudo apt-get install -y -qq --no-install-recommends ffmpeg > /dev/null
+          cd "$RUNNER_TEMP/out/check"
+          clip() { ffmpeg -v error -f lavfi -i testsrc2=s=640x360:r=30 -f lavfi -i sine=f=440 -t 2 "$@"; }
+          clip -c:v libx264 -pix_fmt yuv420p -c:a aac h264-aac.mp4
+          clip -c:v libvpx-vp9 -b:v 300k -c:a libopus vp9-opus.webm
+          clip -c:v libsvtav1 -c:a aac av1-aac.mp4
+          clip -c:v libx264 -pix_fmt yuv420p -c:a aac -f hls -hls_time 1 -hls_playlist_type vod hls.m3u8
+          ls -l
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: check-windows-${{ matrix.flavor }}
+          path: ${{ runner.temp }}/out/check
+          if-no-files-found: error
+
+  windows-check:
+    name: Windows ${{ matrix.flavor }} check
+    # The DLL loads and plays on Windows itself (check.c): every Windows
+    # DLL it imports is there, FFmpeg decodes, libavfilter filters, the
+    # Lua scripts load and libcurl reads https with Schannel. No GPU here,
+    # so the picture is decoded in software; Lumtub's own CI plays through
+    # ANGLE.
+    needs: windows
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - flavor: x86_64
+            runner: windows-latest
+          - flavor: x86_64-v3
+            runner: windows-latest
+          - flavor: aarch64
+            runner: windows-11-arm
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          pattern: libmpv-windows-${{ matrix.flavor }}-*
+          path: ${{ runner.temp }}/dll
+          merge-multiple: true
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: check-windows-${{ matrix.flavor }}
+          path: ${{ runner.temp }}/check
+      - name: Play with the DLL
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $check = Join-Path $env:RUNNER_TEMP 'check'
+          $archive = Get-ChildItem (Join-Path $env:RUNNER_TEMP 'dll') -Filter '*.7z' | Select-Object -First 1
+          & 7z e -y "-o$check" $archive.FullName libmpv-2.dll | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw 'Could not unpack libmpv-2.dll.' }
+          Write-Host ("libmpv-2.dll: {0:N1} MiB" -f ((Get-Item (Join-Path $check 'libmpv-2.dll')).Length / 1MB))
+          Set-Location $check
+          & .\check.exe 'https://raw.githubusercontent.com/mpv-player/mpv/master/README.md' h264-aac.mp4 vp9-opus.webm av1-aac.mp4 hls.m3u8
+          if ($LASTEXITCODE -ne 0) { throw "check.exe failed ($LASTEXITCODE)." }
+
   android:
     name: Android
     needs: params
@@ -186,10 +324,10 @@ jobs:
 
   release:
     name: Publish
-    needs: [params, linux, android, apple]
+    needs: [params, linux, windows, windows-check, android, apple]
     if: >-
       always() && needs.params.outputs.release == 'true' && needs.params.outputs.build == 'true' &&
-      needs.linux.result == 'success' && needs.android.result == 'success' && needs.apple.result == 'success' && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled')
+      needs.linux.result == 'success' && needs.windows.result == 'success' && needs.windows-check.result == 'success' && needs.android.result == 'success' && needs.apple.result == 'success' && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled')
     runs-on: ubuntu-24.04
     permissions:
       contents: write
