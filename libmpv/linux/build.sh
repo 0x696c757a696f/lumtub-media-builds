@@ -43,7 +43,9 @@ fetch mpv https://github.com/mpv-player/mpv.git "$MPV_REF"
 # the LGPL (FFmpeg is LGPL too, see deps.sh): mpv's X11 and JACK code is
 # GPL-only, and VDPAU needs X11, so they go. VA-API on X11 then gets the
 # GPU's render node from Lumtub (MPV_RENDER_PARAM_DRM_DISPLAY_V2).
-LDFLAGS="-Wl,--exclude-libs,ALL -L$prefix/lib" PKG_CONFIG="$work/bin/pkg-config-static" \
+# libplacebo has C++ parts, but meson links libmpv as C, so libstdc++ is
+# named here or a host that is not C++ cannot load libmpv.
+LDFLAGS="-Wl,--exclude-libs,ALL -L$prefix/lib -Wl,--push-state,--no-as-needed,-lstdc++,--pop-state" PKG_CONFIG="$work/bin/pkg-config-static" \
   meson setup "$src/mpv/build" "$src/mpv" --prefix="$mpvdir" --libdir=lib --buildtype=release \
   -Dgpl=false -Dlibmpv=true -Dcplayer=false -Dtests=false -Dfuzzers=false -Dmanpage-build=disabled -Dhtml-build=disabled -Dpdf-build=disabled \
   -Dlua=luajit -Djavascript=disabled -Dlibarchive=disabled -Dlibbluray=disabled -Ddvdnav=disabled -Dcdda=disabled \
@@ -74,8 +76,9 @@ Libs: -L\${libdir} -lmpv
 Cflags: -I\${includedir}
 EOF
 
-# Shared libraries libmpv needs, except glibc's own, which every system has.
-skip='^(libc|libm|libdl|libpthread|librt|libresolv|libutil|ld-linux.*)\.so'
+# Shared libraries libmpv needs, except glibc's and the C++ runtime, which
+# every system has (a bundled older libstdc++ would break newer hosts).
+skip='^(libc|libm|libdl|libpthread|librt|libresolv|libutil|libstdc\+\+|libgcc_s|ld-linux.*)\.so'
 LD_LIBRARY_PATH=$prefix/lib ldd "$pkg/lib/libmpv.so" | awk '/=> \//{print $1, $3}' | while read -r name path; do
   [[ $name =~ $skip ]] && continue
   cp -L "$path" "$pkg/lib/$name"
@@ -83,6 +86,12 @@ LD_LIBRARY_PATH=$prefix/lib ldd "$pkg/lib/libmpv.so" | awk '/=> \//{print $1, $3
 done
 if LD_LIBRARY_PATH=$pkg/lib ldd "$pkg/lib/libmpv.so" | grep 'not found'; then
   echo "libmpv has unresolved libraries" >&2
+  exit 1
+fi
+# A C host (python3 is one) must load it without anything else loaded first.
+if ! LD_LIBRARY_PATH=$pkg/lib python3 -I -c 'import ctypes, sys; ctypes.CDLL(sys.argv[1], mode=ctypes.RTLD_GLOBAL)' \
+  "$pkg/lib/libmpv.so"; then
+  echo "libmpv does not load in a C program" >&2
   exit 1
 fi
 
