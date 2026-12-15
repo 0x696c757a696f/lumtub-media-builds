@@ -9,7 +9,8 @@
 # FFmpeg keeps what Lumtub plays: the decoders of the Linux build, every
 # demuxer, parser, bitstream filter, protocol and filter, PNG and MJPEG
 # encoders for screenshots, no muxers or devices, and the Windows hardware
-# decoders (D3D11VA, DXVA2, NVDEC, Vulkan). TLS is Windows' own (Schannel)
+# decoders Lumtub's menu offers (D3D12VA, D3D11VA, DXVA2, NVDEC, Vulkan,
+# AMF and Quick Sync). TLS is Windows' own (Schannel)
 # in FFmpeg and libcurl alike, so certificates come from the system store.
 # Everything is LGPL or more permissive.
 arch=$1
@@ -42,6 +43,15 @@ fetch glslang https://github.com/KhronosGroup/glslang.git "$GLSLANG_COMMIT"
 fetch spirv-tools https://github.com/KhronosGroup/SPIRV-Tools.git "$SPIRV_TOOLS_COMMIT"
 fetch spirv-headers https://github.com/KhronosGroup/SPIRV-Headers.git "$SPIRV_HEADERS_COMMIT"
 fetch spirv-cross https://github.com/KhronosGroup/SPIRV-Cross.git "$SPIRV_CROSS_REF"
+fetch libvpl https://github.com/intel/libvpl.git "$LIBVPL_REF"
+
+# AMF: its public headers only (the repository holds large binaries).
+amf=$src/amf
+git init --quiet "$amf"
+git -C "$amf" sparse-checkout set --no-cone /amf/public/include/ /LICENSE.txt
+git -C "$amf" fetch --quiet --depth 1 --filter=blob:none https://github.com/GPUOpen-LibrariesAndSDKs/AMF.git "refs/tags/$AMF_REF"
+git -C "$amf" -c advice.detachedHead=false checkout --quiet FETCH_HEAD
+echo "amf $AMF_REF $(git -C "$amf" rev-parse HEAD)" >> "$work/versions.txt"
 
 # ANGLE: its include/ folder only (the whole tree is large).
 angle=$src/angle
@@ -157,17 +167,34 @@ EOF
 make -C "$src/nv-codec-headers" PREFIX="$prefix" install > /dev/null
 cmake -S "$src/vulkan-headers" -B "$src/vulkan-headers/build" -G Ninja "${cmake_cross[@]}" -DVULKAN_HEADERS_ENABLE_MODULE=OFF
 ninja -C "$src/vulkan-headers/build" install > /dev/null
+mkdir -p "$prefix/include/AMF"
+cp -r "$amf/amf/public/include/." "$prefix/include/AMF/"
+# libvpl defines wcscpy_s as a macro for old compilers (_MSC_VER < 1400,
+# true for clang); windows.h read first keeps mingw's own inline use of it
+# from going through that macro.
+CXXFLAGS="$CXXFLAGS -include windows.h" \
+  cmake -S "$src/libvpl" -B "$src/libvpl/build" -G Ninja "${cmake_cross[@]}" -DBUILD_SHARED_LIBS=OFF \
+  -DBUILD_TESTS=OFF -DBUILD_EXAMPLES=OFF -DBUILD_EXPERIMENTAL=OFF -DINSTALL_EXAMPLES=OFF
+ninja -C "$src/libvpl/build" -j"$jobs" install > /dev/null
+# The dispatcher is C++: a static link needs the C++ runtime too.
+sed -i 's/^Libs: .*-lvpl/& -lc++/' "$prefix/lib/pkgconfig/vpl.pc"
 
 # shellcheck source=../ffmpeg.sh
 source "$here/../ffmpeg.sh"
 mapfile -t common < <(ffmpeg_common_options "$src/ffmpeg/configure" | tr ' ' '\n')
 hwaccels=()
-for api in d3d11va d3d11va2 dxva2 nvdec vulkan; do
+for api in d3d12va d3d11va d3d11va2 dxva2 nvdec vulkan; do
   for codec in h264 hevc vp9 av1 mpeg2 vc1 vp8; do
     hwaccels+=("${codec}_$api")
   done
 done
 mapfile -t enable_hw < <(ffmpeg_enable hwaccel "$src/ffmpeg/configure" "${hwaccels[@]}" 2> /dev/null)
+# AMF and Quick Sync decode through wrapper decoders, not hwaccels.
+wrappers=()
+for codec in h264 hevc vp9 av1 mpeg2 vc1 vp8; do
+  wrappers+=("${codec}_amf" "${codec}_qsv")
+done
+mapfile -t enable_wrap < <(ffmpeg_enable decoder "$src/ffmpeg/configure" "${wrappers[@]}" 2> /dev/null)
 
 mkdir -p "$src/ffmpeg/build"
 (cd "$src/ffmpeg/build" && ../configure --prefix="$prefix" --pkg-config="$work/bin/pkg-config-static" \
@@ -175,7 +202,8 @@ mkdir -p "$src/ffmpeg/build"
   --cc="$triple-clang" --cxx="$triple-clang++" --ar=llvm-ar --nm=llvm-nm --ranlib=llvm-ranlib \
   --strip=llvm-strip --windres="$triple-windres" \
   "${common[@]}" --enable-w32threads --enable-schannel --enable-zlib \
-  --enable-d3d11va --enable-dxva2 --enable-ffnvcodec --enable-nvdec --enable-vulkan "${enable_hw[@]}" \
+  --enable-d3d12va --enable-d3d11va --enable-dxva2 --enable-ffnvcodec --enable-nvdec --enable-vulkan \
+  --enable-amf --enable-libvpl "${enable_hw[@]}" "${enable_wrap[@]}" \
   --extra-cflags="$CFLAGS" --extra-ldflags="$LDFLAGS")
 make -C "$src/ffmpeg/build" -j"$jobs"
 make -C "$src/ffmpeg/build" install
@@ -184,6 +212,8 @@ make -C "$src/ffmpeg/build" install
 mkdir -p "$prefix/licenses"
 lic() { local name=$1; shift; for f in "$@"; do [[ -f $f ]] && { cp "$f" "$prefix/licenses/$name-$(basename "$f")"; return; }; done; echo "no license file for $name" >&2; exit 1; }
 lic ffmpeg "$src/ffmpeg/COPYING.LGPLv3"
+lic amf "$amf/LICENSE.txt"
+lic libvpl "$src/libvpl/LICENSE"
 lic nv-codec-headers "$src/nv-codec-headers/include/ffnvcodec/dynlink_loader.h"
 lic vulkan-headers "$src/vulkan-headers/LICENSE.md"
 lic angle "$angle/LICENSE"
