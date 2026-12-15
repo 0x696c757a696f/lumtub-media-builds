@@ -12,13 +12,17 @@
 # - libplacebo is built from LIBPLACEBO_REF instead of taken prebuilt, with
 #   OpenGL and without Vulkan: Lumtub draws through the OpenGL render API,
 #   and mpv master needs libplacebo 7.387 or newer;
-# - FFmpeg and every other library come from that MPVKit release's prebuilt
-#   archives, so they match the ones Lumtub links;
+# - FFmpeg (with dav1d) is our own slim build (ffmpeg.sh: the decoders of
+#   the Linux and Windows builds, VideoToolbox, Secure Transport), which
+#   Lumtub links in place of MPVKit's;
+# - every other library comes from that MPVKit release's prebuilt archives,
+#   so they match the ones Lumtub links;
 # - only macOS is built, mpv as a library only (no mpv player), LGPL;
 # - Lumtub's avfoundation video output (patch/) is added, for HDR.
 #
-# Leaves <output folder>/lib/libmpv.a and lib/libplacebo.a (universal),
-# include/mpv/*.h and versions.txt.
+# Leaves <output folder>/lib/libmpv.a, lib/libplacebo.a and FFmpeg's and
+# dav1d's static libraries (universal), include/mpv/*.h, licenses/ and
+# versions.txt.
 set -euo pipefail
 
 mkdir -p "$1"
@@ -41,7 +45,7 @@ if ! command -v meson > /dev/null; then
   "$venv/bin/pip" install --quiet --only-binary :all: --require-hashes -r "$venv/requirements.txt"
   export PATH="$venv/bin:$PATH"
 fi
-for tool in ninja pkg-config wget; do
+for tool in ninja pkg-config wget nasm; do
   command -v "$tool" > /dev/null || brew install "$tool"
 done
 
@@ -56,6 +60,10 @@ git -C "$kit" checkout -q FETCH_HEAD
 
 placebo_version=${LIBPLACEBO_REF#v}
 mpv_version=${MPV_REF:0:9}
+
+# Our FFmpeg first, for MPVKit's mpv build to compile against.
+"$here/ffmpeg.sh" "$work/ffmpeg"
+export LUMTUB_FFMPEG_DIR=$work/ffmpeg
 
 python3 - "$MPVKIT_RELEASE" "$mpv_version" "$placebo_version" "$kit" <<'PY'
 import re
@@ -91,10 +99,8 @@ with open(path, 'w') as f:
     f.write(s)
 
 s = edit(path, [
-    # FFmpeg from the release's prebuilt archive instead of from source.
-    ('return "https://github.com/FFmpeg/FFmpeg"',
-     f'return "https://github.com/mpvkit/MPVKit/releases/download/{release}/FFmpeg-all.zip"'),
-    ('try BuildFFMPEG().buildALL()', 'try BuildFFmpegFromRelease().buildALL()'),
+    # FFmpeg: ours, already built by ffmpeg.sh (see BuildFFmpegLumtub).
+    ('try BuildFFMPEG().buildALL()', 'try BuildFFmpegLumtub().buildALL()'),
     # libplacebo from source (see BuildPlaceboSource below).
     ('try BuildPlacebo().buildALL()', 'try BuildPlaceboSource().buildALL()'),
     # mpv without Vulkan: the moltenvk option comes from a patch left out,
@@ -108,9 +114,25 @@ s = edit(path, [
 ])
 s += '''
 
-private class BuildFFmpegFromRelease: ZipBaseBuild {
+// Puts the FFmpeg ffmpeg.sh built (LUMTUB_FFMPEG_DIR/<arch>) where MPVKit's
+// later builds look for FFmpeg, in place of building it.
+private class BuildFFmpegLumtub: BaseBuild {
     init() {
         super.init(library: .FFmpeg)
+    }
+
+    override func buildALL() throws {
+        guard let from = ProcessInfo.processInfo.environment["LUMTUB_FFMPEG_DIR"] else {
+            throw NSError(domain: "lumtub", code: 1, userInfo: [NSLocalizedDescriptionKey: "LUMTUB_FFMPEG_DIR is not set"])
+        }
+        for platform in BaseBuild.platforms {
+            for arch in architectures(platform) {
+                let dest = thinDir(platform: platform, arch: arch)
+                try? FileManager.default.removeItem(at: dest)
+                try FileManager.default.createDirectory(at: dest.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try FileManager.default.copyItem(at: URL(fileURLWithPath: from).appendingPathComponent(arch.rawValue), to: dest)
+            }
+        }
     }
 }
 
@@ -187,6 +209,11 @@ for lib in libmpv libplacebo; do
   lipo -info "$out/lib/$lib.a"
 done
 cp -R dist/libmpv/macos/thin/arm64/include/mpv "$out/include/mpv"
+for lib in libavcodec libavdevice libavfilter libavformat libavutil libswresample libswscale libdav1d; do
+  lipo -create "$work/ffmpeg/arm64/lib/$lib.a" "$work/ffmpeg/x86_64/lib/$lib.a" -output "$out/lib/$lib.a"
+done
+mkdir -p "$out/licenses"
+cp "$work"/ffmpeg/licenses/* "$out/licenses/"
 
 # The render API must have the gpu-next renderer, the point of this build.
 # grep reads all of nm's output: with -q it would stop early, and pipefail
@@ -201,9 +228,17 @@ if ! nm "$out/lib/libmpv.a" 2> /dev/null | grep '_video_out_avfoundation' > /dev
 fi
 grep -q MPV_RENDER_PARAM_RENDERER "$out/include/mpv/render.h" || { echo "render.h has no MPV_RENDER_PARAM_RENDERER" >&2; exit 1; }
 
+# FFmpeg is ours: no MPVKit FFmpeg symbol, and its TLS is Secure Transport.
+# (nm names each member of the archive, tls_securetransport.o among them.)
+if ! nm "$out/lib/libavformat.a" 2> /dev/null | grep 'tls_securetransport' > /dev/null; then
+  echo "libavformat.a has no Secure Transport TLS" >&2
+  exit 1
+fi
+
 {
   echo "mpv $MPV_REF"
   echo "libplacebo $LIBPLACEBO_REF"
+  cat "$work/ffmpeg/versions.txt"
   echo "MPVKit $MPVKIT_RELEASE ($MPVKIT_COMMIT)"
 } > "$out/versions.txt"
 cat "$out/versions.txt"

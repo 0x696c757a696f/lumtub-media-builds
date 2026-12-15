@@ -1,4 +1,5 @@
-# Shared by deps.sh and build.sh: target, folders, compiler flags, fetch().
+# Shared by deps.sh and build.sh: target, folders, compiler flags, fetch()
+# (from ../fetch.sh).
 #
 #   arch   x86_64 or aarch64
 #   level  empty, or v3 for an x86-64-v3 build (AVX2, FMA, BMI2)
@@ -41,20 +42,8 @@ exec pkg-config --static "$@"
 EOS
 chmod +x "$work/bin/pkg-config-static"
 
-fetch() { # name url ref
-  local dir=$src/$1
-  [[ -d $dir/.git ]] && return
-  if [[ $3 =~ ^[0-9a-f]{40}$ ]]; then
-    # A commit: fetch just that one (GitHub serves any commit by hash).
-    git init --quiet "$dir"
-    git -C "$dir" fetch --quiet --depth 1 "$2" "$3"
-    git -C "$dir" -c advice.detachedHead=false checkout --quiet FETCH_HEAD
-    git -C "$dir" submodule update --quiet --init --recursive --depth 1
-  else
-    git -c advice.detachedHead=false clone --quiet --depth 1 --recurse-submodules --shallow-submodules --branch "$3" "$2" "$dir"
-  fi
-  echo "$1 $(git -C "$dir" describe --tags --always 2>/dev/null) $(git -C "$dir" rev-parse HEAD)" >> "$work/versions.txt"
-}
+# shellcheck source=../fetch.sh
+source "$here/../fetch.sh"
 
 meson_static() { # dir [options]
   local dir=$1; shift

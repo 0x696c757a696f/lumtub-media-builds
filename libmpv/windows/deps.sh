@@ -1,0 +1,149 @@
+#!/usr/bin/env bash
+# Builds everything Windows libmpv links in statically, into $WORK/prefix.
+# Only pinned releases from sources.env, so CI caches the prefix and
+# rebuilds it only when this file, common.sh, ../fetch.sh or sources.env
+# changes; with a complete prefix this does nothing.
+#
+#   deps.sh <x86_64|aarch64> [v3]
+#
+# FFmpeg keeps what Lumtub plays: the decoders of the Linux build, every
+# demuxer, parser, bitstream filter, protocol and filter, PNG and MJPEG
+# encoders for screenshots, no muxers or devices, and the Windows hardware
+# decoders (D3D11VA, DXVA2, NVDEC, Vulkan). TLS is Windows' own (Schannel)
+# in FFmpeg and libcurl alike, so certificates come from the system store.
+# Everything is LGPL or more permissive.
+arch=$1
+level=${2:-}
+# shellcheck source=common.sh
+source "$(dirname "$(realpath "$0")")/common.sh"
+if [[ -f $prefix/.complete ]]; then
+  echo "Dependencies already built in $prefix"
+  exit 0
+fi
+rm -rf "$prefix" "$src"
+mkdir -p "$prefix" "$src"
+
+: > "$work/versions.txt"
+fetch ffmpeg https://github.com/FFmpeg/FFmpeg.git "$FFMPEG_REF"
+fetch dav1d https://github.com/videolan/dav1d.git "$DAV1D_REF"
+fetch zlib https://github.com/madler/zlib.git "$ZLIB_REF"
+fetch freetype https://github.com/freetype/freetype.git "$FREETYPE_REF"
+fetch fribidi https://github.com/fribidi/fribidi.git "$FRIBIDI_REF"
+fetch harfbuzz https://github.com/harfbuzz/harfbuzz.git "$HARFBUZZ_REF"
+fetch libass https://github.com/libass/libass.git "$LIBASS_REF"
+fetch lcms2 https://github.com/mm2/Little-CMS.git "$LCMS2_REF"
+fetch libplacebo https://github.com/haasn/libplacebo.git "$LIBPLACEBO_REF"
+fetch luajit https://github.com/LuaJIT/LuaJIT.git "$LUAJIT_REF"
+fetch curl https://github.com/curl/curl.git "$CURL_REF"
+fetch nv-codec-headers https://github.com/FFmpeg/nv-codec-headers.git "$NVCODEC_REF"
+fetch vulkan-headers https://github.com/KhronosGroup/Vulkan-Headers.git "$VULKAN_HEADERS_REF"
+
+# ANGLE: its include/ folder only (the whole tree is large).
+angle=$src/angle
+git init --quiet "$angle"
+git -C "$angle" sparse-checkout set --no-cone /include/ /LICENSE
+git -C "$angle" fetch --quiet --depth 1 --filter=blob:none https://github.com/google/angle.git "$ANGLE_COMMIT"
+git -C "$angle" -c advice.detachedHead=false checkout --quiet FETCH_HEAD
+echo "angle $ANGLE_COMMIT $ANGLE_COMMIT" >> "$work/versions.txt"
+mkdir -p "$prefix/include"
+cp -r "$angle/include/EGL" "$angle/include/KHR" "$prefix/include/"
+
+cmake -S "$src/zlib" -B "$src/zlib/build" -G Ninja "${cmake_cross[@]}" \
+  -DZLIB_BUILD_SHARED=OFF -DZLIB_BUILD_STATIC=ON -DZLIB_BUILD_TESTING=OFF -DZLIB_INSTALL_COMPAT_DLL=OFF
+ninja -C "$src/zlib/build" -j"$jobs" install
+# zlib 1.3.2 names its static library zs; FFmpeg and the rest ask for z.
+[[ -f $prefix/lib/libz.a ]] || cp "$prefix/lib/libzs.a" "$prefix/lib/libz.a"
+
+meson_static "$src/freetype" -Dbrotli=disabled -Dbzip2=disabled -Dharfbuzz=disabled -Dpng=disabled \
+  -Dzlib=disabled -Dtests=disabled -Derror_strings=false
+meson_static "$src/fribidi" -Ddocs=false -Dbin=false -Dtests=false
+meson_static "$src/harfbuzz" -Dfreetype=disabled -Dglib=disabled -Dgobject=disabled -Dcairo=disabled \
+  -Dchafa=disabled -Dpng=disabled -Dzlib=disabled -Dicu=disabled -Dgraphite=disabled -Draster=disabled \
+  -Dvector=disabled -Dgpu=disabled -Dsubset=disabled -Dtests=disabled -Dintrospection=disabled \
+  -Ddocs=disabled -Dutilities=disabled -Dbenchmark=disabled -Dicu_builtin=false -Dexperimental_api=false
+# Fonts through DirectWrite, Windows' own font list.
+meson_static "$src/libass" -Dfontconfig=disabled -Ddirectwrite=enabled -Dcoretext=disabled \
+  -Dlibunibreak=disabled -Dtest=disabled -Dcompare=disabled -Dprofile=disabled -Dfuzz=disabled -Dcheckasm=disabled
+meson_static "$src/dav1d" -Denable_tools=false -Denable_tests=false
+meson_static "$src/lcms2" -Dutils=false -Djpeg=disabled -Dtiff=disabled -Dtests=disabled
+meson_static "$src/libplacebo" -Dvulkan=disabled -Dshaderc=disabled -Dglslang=disabled -Dopengl=enabled \
+  -Dd3d11=disabled -Dlcms=enabled -Ddovi=disabled -Dlibdovi=disabled -Ddemos=false -Dtests=false -Dbench=false \
+  -Dfuzz=false -Dxxhash=disabled -Dunwind=disabled
+
+# libcurl: mpv streams http(s) through it. Schannel, so no TLS library of
+# our own and the system's certificate store.
+cmake -S "$src/curl" -B "$src/curl/build" -G Ninja "${cmake_cross[@]}" \
+  -DBUILD_SHARED_LIBS=OFF -DBUILD_STATIC_LIBS=ON -DBUILD_CURL_EXE=OFF -DBUILD_TESTING=OFF -DBUILD_LIBCURL_DOCS=OFF \
+  -DBUILD_MISC_DOCS=OFF -DENABLE_CURL_MANUAL=OFF -DCURL_USE_SCHANNEL=ON -DCURL_USE_OPENSSL=OFF -DCURL_USE_MBEDTLS=OFF \
+  -DCURL_USE_LIBPSL=OFF -DCURL_USE_LIBSSH2=OFF -DCURL_ZSTD=OFF -DCURL_BROTLI=OFF -DUSE_NGHTTP2=OFF -DUSE_LIBIDN2=OFF \
+  -DUSE_WIN32_IDN=OFF -DCURL_DISABLE_LDAP=ON -DCURL_USE_GSSAPI=OFF -DENABLE_UNIX_SOCKETS=OFF -DHTTP_ONLY=ON \
+  -DCURL_ZLIB=ON
+ninja -C "$src/curl/build" -j"$jobs" install
+
+# LuaJIT (mpv's ytdl_hook is Lua): its Makefile builds the host tools with
+# the build machine's compiler and the library with the cross compiler.
+# Installed by hand: `make install` expects a Unix target.
+make -C "$src/luajit/src" -j"$jobs" amalg HOST_CC=gcc CROSS="$triple-" TARGET_SYS=Windows \
+  BUILDMODE=static CC=clang STATIC_CC="$triple-clang" DYNAMIC_CC="$triple-clang" TARGET_LD="$triple-clang" \
+  TARGET_AR="llvm-ar rcus" TARGET_STRIP=llvm-strip XCFLAGS= CFLAGS="$CFLAGS" libluajit.a
+mkdir -p "$prefix/include/luajit-2.1"
+cp "$src/luajit/src/libluajit.a" "$prefix/lib/libluajit-5.1.a"
+cp "$src"/luajit/src/{lua.h,lualib.h,lauxlib.h,luaconf.h,lua.hpp,luajit.h} "$prefix/include/luajit-2.1/"
+cat > "$prefix/lib/pkgconfig/luajit.pc" <<EOF
+prefix=$prefix
+includedir=\${prefix}/include/luajit-2.1
+libdir=\${prefix}/lib
+
+Name: LuaJIT
+Description: Just-in-time compiler for Lua
+Version: 2.1.0
+Libs: -L\${libdir} -lluajit-5.1
+Cflags: -I\${includedir}
+EOF
+
+make -C "$src/nv-codec-headers" PREFIX="$prefix" install > /dev/null
+cmake -S "$src/vulkan-headers" -B "$src/vulkan-headers/build" -G Ninja "${cmake_cross[@]}" -DVULKAN_HEADERS_ENABLE_MODULE=OFF
+ninja -C "$src/vulkan-headers/build" install > /dev/null
+
+# shellcheck source=../ffmpeg.sh
+source "$here/../ffmpeg.sh"
+mapfile -t common < <(ffmpeg_common_options "$src/ffmpeg/configure" | tr ' ' '\n')
+hwaccels=()
+for api in d3d11va d3d11va2 dxva2 nvdec vulkan; do
+  for codec in h264 hevc vp9 av1 mpeg2 vc1 vp8; do
+    hwaccels+=("${codec}_$api")
+  done
+done
+mapfile -t enable_hw < <(ffmpeg_enable hwaccel "$src/ffmpeg/configure" "${hwaccels[@]}" 2> /dev/null)
+
+mkdir -p "$src/ffmpeg/build"
+(cd "$src/ffmpeg/build" && ../configure --prefix="$prefix" --pkg-config="$work/bin/pkg-config-static" \
+  --enable-cross-compile --target-os=mingw32 --arch="$arch" --cross-prefix="$triple-" \
+  --cc="$triple-clang" --cxx="$triple-clang++" --ar=llvm-ar --nm=llvm-nm --ranlib=llvm-ranlib \
+  --strip=llvm-strip --windres="$triple-windres" \
+  "${common[@]}" --enable-w32threads --enable-schannel --enable-zlib \
+  --enable-d3d11va --enable-dxva2 --enable-ffnvcodec --enable-nvdec --enable-vulkan "${enable_hw[@]}" \
+  --extra-cflags="$CFLAGS" --extra-ldflags="$LDFLAGS")
+make -C "$src/ffmpeg/build" -j"$jobs"
+make -C "$src/ffmpeg/build" install
+
+# Their licenses and versions go into the prefix, which is what gets cached.
+mkdir -p "$prefix/licenses"
+lic() { local name=$1; shift; for f in "$@"; do [[ -f $f ]] && { cp "$f" "$prefix/licenses/$name-$(basename "$f")"; return; }; done; echo "no license file for $name" >&2; exit 1; }
+lic ffmpeg "$src/ffmpeg/COPYING.LGPLv3"
+lic nv-codec-headers "$src/nv-codec-headers/include/ffnvcodec/dynlink_loader.h"
+lic vulkan-headers "$src/vulkan-headers/LICENSE.md"
+lic angle "$angle/LICENSE"
+lic dav1d "$src/dav1d/COPYING"
+lic zlib "$src/zlib/LICENSE"
+lic freetype "$src/freetype/LICENSE.TXT"
+lic fribidi "$src/fribidi/COPYING"
+lic harfbuzz "$src/harfbuzz/COPYING"
+lic libass "$src/libass/COPYING"
+lic lcms2 "$src/lcms2/LICENSE"
+lic libplacebo "$src/libplacebo/LICENSE"
+lic luajit "$src/luajit/COPYRIGHT"
+lic curl "$src/curl/COPYING"
+echo "ffmpeg_describe=$(git -C "$src/ffmpeg" describe --tags --always)" > "$prefix/deps.txt"
+cp "$work/versions.txt" "$prefix/versions.txt"
+touch "$prefix/.complete"

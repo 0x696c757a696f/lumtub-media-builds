@@ -72,27 +72,14 @@ meson_static "$src/libass" -Dfontconfig=enabled -Dlibunibreak=disabled -Dtest=di
 meson_static "$src/libplacebo" -Dvulkan=disabled -Dshaderc=disabled -Dglslang=disabled -Dopengl=enabled \
   -Dd3d11=disabled -Dlcms=enabled -Ddovi=disabled -Dlibdovi=disabled -Ddemos=false -Dtests=false -Dbench=false -Dfuzz=false -Dxxhash=disabled
 
-decoders=(
-  h264 hevc vp8 vp9 av1 libdav1d mpeg4 mpeg2video mpeg1video vc1 theora mjpeg png webp gif bmp
-  aac aac_latm aac_fixed opus libopus mp3 mp3float mp2 vorbis flac alac ac3 eac3 dca truehd
-  pcm_s16le pcm_s16be pcm_s24le pcm_s32le pcm_f32le pcm_u8 pcm_alaw pcm_mulaw
-  avif
-  webvtt subrip srt ass ssa movtext text dvbsub dvdsub pgssub
-)
-mapfile -t known < <("$src/ffmpeg/configure" --list-decoders | tr -s ' \t' '\n' | grep .)
-enable=()
-for d in "${decoders[@]}"; do
-  printf '%s\n' "${known[@]}" | grep -qx "$d" && enable+=("--enable-decoder=$d") || echo "FFmpeg has no decoder $d; skipped"
-done
 make -C "$src/nv-codec-headers" PREFIX="$prefix" install > /dev/null
 
+# shellcheck source=../ffmpeg.sh
+source "$here/../ffmpeg.sh"
+mapfile -t common < <(ffmpeg_common_options "$src/ffmpeg/configure" | tr ' ' '\n')
 mkdir -p "$src/ffmpeg/build"
 (cd "$src/ffmpeg/build" && ../configure --prefix="$prefix" --pkg-config="$work/bin/pkg-config-static" \
-  --enable-static --disable-shared --enable-pic --disable-programs --disable-doc --disable-debug \
-  --disable-autodetect --disable-encoders --disable-muxers --disable-devices --disable-decoders \
-  --disable-hwaccels \
-  "${enable[@]}" --enable-encoder=png --enable-encoder=mjpeg \
-  --enable-libdav1d --enable-mbedtls --enable-version3 --enable-zlib --enable-iconv \
+  "${common[@]}" --enable-pic --enable-mbedtls --enable-zlib --enable-iconv \
   --enable-vaapi --enable-vdpau --enable-libdrm \
   --enable-hwaccel=h264_vaapi --enable-hwaccel=hevc_vaapi --enable-hwaccel=vp8_vaapi --enable-hwaccel=vp9_vaapi \
   --enable-hwaccel=av1_vaapi --enable-hwaccel=mpeg2_vaapi --enable-hwaccel=vc1_vaapi \
