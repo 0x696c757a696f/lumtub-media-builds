@@ -6,19 +6,17 @@
 //   check.exe <https address> <file>...
 //
 // The https address should be any small file that is not media: reading it
-// must end in "unrecognized format", which shows that libcurl and Schannel
-// fetched it, where a TLS failure ends sooner with a network error.
+// must end with MPV_ERROR_UNKNOWN_FORMAT, which shows that libcurl and
+// Schannel fetched it, where a TLS failure ends with MPV_ERROR_LOADING_FAILED.
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
 #include <mpv/client.h>
 
-static int seen_format_error;
 static int seen_lua;
 
 static void note_log(const mpv_event_log_message *message) {
-  if (strstr(message->text, "Failed to recognize file format")) seen_format_error = 1;
   if (strstr(message->text, "ytdl_hook")) seen_lua = 1;
   if (message->log_level <= MPV_LOG_LEVEL_WARN) {
     printf("  [%s] %s", message->prefix, message->text);
@@ -62,15 +60,20 @@ static int play(mpv_handle *mpv, const char *file) {
 static int fetch(mpv_handle *mpv, const char *address) {
   const char *command[] = {"loadfile", address, NULL};
   if (mpv_command(mpv, command) < 0) return 0;
-  seen_format_error = 0;
+  int read = 0;
   for (;;) {
     mpv_event *event = mpv_wait_event(mpv, 60);
     if (event->event_id == MPV_EVENT_NONE) break;
     if (event->event_id == MPV_EVENT_LOG_MESSAGE) note_log(event->data);
-    if (event->event_id == MPV_EVENT_END_FILE) break;
+    if (event->event_id == MPV_EVENT_END_FILE) {
+      const mpv_event_end_file *end = event->data;
+      read = end->reason == MPV_END_FILE_REASON_ERROR && end->error == MPV_ERROR_UNKNOWN_FORMAT;
+      printf("%s: %s (%s)\n", address, read ? "read over https" : "FAILED",
+             mpv_error_string(end->error));
+      break;
+    }
   }
-  printf("%s: %s\n", address, seen_format_error ? "read over https" : "FAILED");
-  return seen_format_error;
+  return read;
 }
 
 int main(int argc, char **argv) {
