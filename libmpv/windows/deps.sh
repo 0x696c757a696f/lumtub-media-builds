@@ -37,6 +37,11 @@ fetch luajit https://github.com/LuaJIT/LuaJIT.git "$LUAJIT_REF"
 fetch curl https://github.com/curl/curl.git "$CURL_REF"
 fetch nv-codec-headers https://github.com/FFmpeg/nv-codec-headers.git "$NVCODEC_REF"
 fetch vulkan-headers https://github.com/KhronosGroup/Vulkan-Headers.git "$VULKAN_HEADERS_REF"
+fetch shaderc https://github.com/google/shaderc.git "$SHADERC_REF"
+fetch glslang https://github.com/KhronosGroup/glslang.git "$GLSLANG_COMMIT"
+fetch spirv-tools https://github.com/KhronosGroup/SPIRV-Tools.git "$SPIRV_TOOLS_COMMIT"
+fetch spirv-headers https://github.com/KhronosGroup/SPIRV-Headers.git "$SPIRV_HEADERS_COMMIT"
+fetch spirv-cross https://github.com/KhronosGroup/SPIRV-Cross.git "$SPIRV_CROSS_REF"
 
 # ANGLE: its include/ folder only (the whole tree is large).
 angle=$src/angle
@@ -66,8 +71,54 @@ meson_static "$src/libass" -Dfontconfig=disabled -Ddirectwrite=enabled -Dcoretex
   -Dlibunibreak=disabled -Dtest=disabled -Dcompare=disabled -Dprofile=disabled -Dfuzz=disabled -Dcheckasm=disabled
 meson_static "$src/dav1d" -Denable_tools=false -Denable_tests=false
 meson_static "$src/lcms2" -Dutils=false -Djpeg=disabled -Dtiff=disabled -Dtests=disabled
-meson_static "$src/libplacebo" -Dvulkan=disabled -Dshaderc=disabled -Dglslang=disabled -Dopengl=enabled \
-  -Dd3d11=disabled -Dlcms=enabled -Ddovi=disabled -Dlibdovi=disabled -Ddemos=false -Dtests=false -Dbench=false \
+# shaderc (GLSL to SPIR-V) as one static library, glslang and SPIRV-Tools
+# inside; its pkg-config names that one with the C++ runtime, as mpv and
+# libplacebo look for "shaderc".
+cmake -S "$src/shaderc" -B "$src/shaderc/build" -G Ninja "${cmake_cross[@]}" \
+  -DSHADERC_GLSLANG_DIR="$src/glslang" -DSHADERC_SPIRV_TOOLS_DIR="$src/spirv-tools" \
+  -DSHADERC_SPIRV_HEADERS_DIR="$src/spirv-headers" -DSHADERC_SKIP_TESTS=ON -DSHADERC_SKIP_EXAMPLES=ON \
+  -DSHADERC_SKIP_COPYRIGHT_CHECK=ON -DENABLE_GLSLANG_BINARIES=OFF -DENABLE_OPT=ON -DSPIRV_SKIP_EXECUTABLES=ON \
+  -DSPIRV_SKIP_TESTS=ON -DSPIRV_WERROR=OFF -DBUILD_SHARED_LIBS=OFF -DBUILD_TESTING=OFF
+ninja -C "$src/shaderc/build" -j"$jobs" shaderc_combined
+mkdir -p "$prefix/include/shaderc"
+cp "$src/shaderc/build/libshaderc/libshaderc_combined.a" "$prefix/lib/"
+cp "$src"/shaderc/libshaderc/include/shaderc/*.h "$prefix/include/shaderc/"
+cat > "$prefix/lib/pkgconfig/shaderc.pc" <<EOF
+prefix=$prefix
+includedir=\${prefix}/include
+libdir=\${prefix}/lib
+
+Name: shaderc
+Description: GLSL to SPIR-V compiler (shaderc_combined)
+Version: ${SHADERC_REF#v}
+Libs: -L\${libdir} -lshaderc_combined -lc++
+Cflags: -I\${includedir}
+EOF
+
+# SPIRV-Cross (SPIR-V to HLSL) through its C API, static; named as the
+# shared one mpv and libplacebo look for.
+cmake -S "$src/spirv-cross" -B "$src/spirv-cross/build" -G Ninja "${cmake_cross[@]}" \
+  -DSPIRV_CROSS_SHARED=OFF -DSPIRV_CROSS_STATIC=ON -DSPIRV_CROSS_CLI=OFF -DSPIRV_CROSS_ENABLE_TESTS=OFF \
+  -DSPIRV_CROSS_ENABLE_C_API=ON -DSPIRV_CROSS_ENABLE_GLSL=ON -DSPIRV_CROSS_ENABLE_HLSL=ON \
+  -DSPIRV_CROSS_ENABLE_MSL=OFF -DSPIRV_CROSS_ENABLE_CPP=OFF -DSPIRV_CROSS_ENABLE_REFLECT=OFF \
+  -DSPIRV_CROSS_ENABLE_UTIL=OFF -DSPIRV_CROSS_SKIP_INSTALL=OFF
+ninja -C "$src/spirv-cross/build" -j"$jobs" install
+cross_major=$(sed -n 's/^set(spirv-cross-abi-major \([0-9]*\)).*/\1/p' "$src/spirv-cross/CMakeLists.txt")
+cross_minor=$(sed -n 's/^set(spirv-cross-abi-minor \([0-9]*\)).*/\1/p' "$src/spirv-cross/CMakeLists.txt")
+cat > "$prefix/lib/pkgconfig/spirv-cross-c-shared.pc" <<EOF
+prefix=$prefix
+includedir=\${prefix}/include/spirv_cross
+libdir=\${prefix}/lib
+
+Name: spirv-cross-c-shared
+Description: SPIR-V cross compiler C API (static)
+Version: $cross_major.$cross_minor.0
+Libs: -L\${libdir} -lspirv-cross-c -lspirv-cross-hlsl -lspirv-cross-glsl -lspirv-cross-core -lc++
+Cflags: -I\${includedir}
+EOF
+
+meson_static "$src/libplacebo" -Dvulkan=disabled -Dshaderc=enabled -Dglslang=disabled -Dopengl=enabled \
+  -Dd3d11=enabled -Dlcms=enabled -Ddovi=disabled -Dlibdovi=disabled -Ddemos=false -Dtests=false -Dbench=false \
   -Dfuzz=false -Dxxhash=disabled -Dunwind=disabled
 
 # libcurl: mpv streams http(s) through it. Schannel, so no TLS library of
@@ -144,6 +195,11 @@ lic harfbuzz "$src/harfbuzz/COPYING"
 lic libass "$src/libass/COPYING"
 lic lcms2 "$src/lcms2/LICENSE"
 lic libplacebo "$src/libplacebo/LICENSE"
+lic shaderc "$src/shaderc/LICENSE"
+lic glslang "$src/glslang/LICENSE.txt"
+lic spirv-tools "$src/spirv-tools/LICENSE"
+lic spirv-headers "$src/spirv-headers/LICENSE"
+lic spirv-cross "$src/spirv-cross/LICENSE"
 lic luajit "$src/luajit/COPYRIGHT"
 lic curl "$src/curl/COPYING"
 echo "ffmpeg_describe=$(git -C "$src/ffmpeg" describe --tags --always)" > "$prefix/deps.txt"
