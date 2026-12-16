@@ -14,6 +14,10 @@ on:
       tag:
         type: string
         required: true
+      runner:
+        type: string
+        required: false
+        default: macos-15-intel
 
 permissions:
   contents: read
@@ -21,9 +25,11 @@ permissions:
 jobs:
   build:
     name: macOS
-    # Intel runners: Apple silicon ones were often unavailable for hours.
-    # Both architectures are built on either.
-    runs-on: macos-15-intel
+    # Intel runners by default: Apple silicon ones were often unavailable
+    # for hours. Both architectures are built on either, so a run can pick
+    # the other kind when GitHub has none of these (libmpv.yml's
+    # apple_runner input).
+    runs-on: ${{ inputs.runner }}
     timeout-minutes: 120
     env:
       MPV_REF: ${{ inputs.mpv_commit }}

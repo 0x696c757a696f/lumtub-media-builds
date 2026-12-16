@@ -24,6 +24,13 @@ on:
         description: "Build even if this mpv commit was released already"
         type: boolean
         default: false
+      apple_runner:
+        description: "Runner for the macOS build (both architectures build on either)"
+        type: choice
+        options:
+          - macos-15-intel
+          - macos-15
+        default: macos-15-intel
   pull_request:
     paths:
       - "libmpv/**"
@@ -321,6 +328,7 @@ jobs:
     with:
       mpv_commit: ${{ needs.params.outputs.commit }}
       tag: ${{ needs.params.outputs.tag }}
+      runner: ${{ inputs.apple_runner || 'macos-15-intel' }}
 
   release:
     name: Publish
