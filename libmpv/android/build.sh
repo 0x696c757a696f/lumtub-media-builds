@@ -56,6 +56,11 @@ for dir in "$here"/patches/*/; do
   mkdir -p "patches/$dep"
   cp "$dir"*.patch "patches/$dep/"
 done
+# Gradle reads init.d scripts for every build: Maven Central through
+# Google's mirror first (see maven-mirror.gradle).
+gradle_home=${GRADLE_USER_HOME:-$HOME/.gradle}
+mkdir -p "$gradle_home/init.d"
+cp "$here/maven-mirror.gradle" "$gradle_home/init.d/"
 ./bundle_default.sh
 
 abis=(arm64-v8a armeabi-v7a x86_64 x86)

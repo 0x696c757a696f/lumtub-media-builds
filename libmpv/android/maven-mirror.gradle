@@ -1,0 +1,22 @@
+// Maven Central answers CI runners with 429 Too Many Requests at times;
+// Google's mirror of it serves the same files. Every repository list gets
+// the mirror first, so Maven Central (and the plugin portal, which
+// redirects there) is asked only for what the mirror lacks.
+def mirror = 'https://maven-central.storage-download.googleapis.com/maven2/'
+def mirrorFirst = { RepositoryHandler repos ->
+  def first = repos.maven {
+    name = 'MavenCentralMirror'
+    url = mirror
+  }
+  repos.remove(first)
+  repos.addFirst(first)
+}
+beforeSettings { settings ->
+  mirrorFirst(settings.pluginManagement.repositories)
+  mirrorFirst(settings.dependencyResolutionManagement.repositories)
+  settings.buildscript.repositories.with { mirrorFirst(it) }
+}
+allprojects {
+  mirrorFirst(buildscript.repositories)
+  mirrorFirst(repositories)
+}
