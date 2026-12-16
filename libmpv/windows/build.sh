@@ -12,12 +12,14 @@
 # runtime, so it needs nothing beside it but Windows' own DLLs. The DLL
 # exports mpv's API only.
 #
-# Lumtub draws through the OpenGL render API on ANGLE, so the D3D11, Vulkan
-# and shader-compiler code of mpv and libplacebo is left out; hardware
+# The Flutter app draws through the OpenGL render API on ANGLE: hardware
 # decoding reaches ANGLE without a copy (d3d11va and dxva2 through EGL),
 # and gpu-next renders with libplacebo's OpenGL back end. egl-angle-win32
 # (mpv's own ANGLE window) stays because it brings the D3D11 helpers the
-# d3d11vpp filter needs.
+# d3d11vpp filter needs. The NSH shell draws with vo gpu-next on D3D11
+# into a DirectComposition visual (d3d11-output-mode=composition), so the
+# D3D11 renderer of mpv and libplacebo is in, with its shader compilers
+# (shaderc, SPIRV-Cross); Vulkan is left out.
 #
 # The static dependencies come from deps.sh (cached in CI); this script
 # builds them first if they are missing, then mpv itself.
@@ -52,8 +54,8 @@ meson setup "$src/mpv/build" "$src/mpv" --cross-file="$cross" --prefix="$mpvdir"
   -Dwin32-threads=enabled -Dwin32-smtc=disabled -Dwasapi=enabled -Dopenal=disabled \
   -Dsdl2-audio=disabled -Dsdl2-video=disabled \
   -Dgl=enabled -Dgl-win32=enabled -Degl-angle=enabled -Degl-angle-lib=disabled -Degl-angle-win32=enabled \
-  -Dgl-dxinterop=disabled -Ddirect3d=disabled -Dd3d11=disabled -Dvulkan=disabled -Dshaderc=disabled \
-  -Dspirv-cross=disabled -Dd3d-hwaccel=enabled -Dd3d9-hwaccel=enabled -Dcuda-hwaccel=enabled \
+  -Dgl-dxinterop=disabled -Ddirect3d=disabled -Dd3d11=enabled -Dvulkan=disabled -Dshaderc=enabled \
+  -Dspirv-cross=enabled -Dd3d-hwaccel=enabled -Dd3d9-hwaccel=enabled -Dcuda-hwaccel=enabled \
   -Dcuda-interop=enabled -Dvaapi=disabled -Damf=disabled
 ninja -C "$src/mpv/build" -j"$jobs" install
 
@@ -77,7 +79,7 @@ if llvm-readobj --coff-exports "$dll" | sed -n 's/^ *Name: *//p' | grep -v '^mpv
 fi
 # What Lumtub needs from it.
 features=$(sed -n 's/^#define HAVE_\([A-Z0-9_]*\) 1$/\1/p' "$src/mpv/build/config.h" | tr '[:upper:]' '[:lower:]' | sort)
-for feature in gl egl_angle d3d_hwaccel d3d9_hwaccel cuda_hwaccel lua libcurl lcms2 wasapi; do
+for feature in gl egl_angle d3d11 d3d_hwaccel d3d9_hwaccel cuda_hwaccel lua libcurl lcms2 wasapi; do
   grep -qx "$feature" <<< "$features" || { echo "mpv was built without $feature" >&2; exit 1; }
 done
 grep -q 'gpu_next' "$src/mpv/build/build.ninja" || { echo "mpv was built without the gpu-next render backend" >&2; exit 1; }
