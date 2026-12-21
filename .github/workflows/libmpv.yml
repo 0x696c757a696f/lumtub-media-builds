@@ -392,6 +392,7 @@ jobs:
           } > ../notes.md
           gh release create "$TAG" -R "$GITHUB_REPOSITORY" --title "$TAG" --notes-file ../notes.md --target "$GITHUB_SHA" -- *
 
+      # Only this workflow's own releases: the iOS one Lumtub pins stays.
       - name: Remove releases older than 30 days
         env:
           GH_TOKEN: ${{ github.token }}
@@ -399,7 +400,7 @@ jobs:
           set -euo pipefail
           cutoff=$(date -u -d '30 days ago' +%Y-%m-%dT%H:%M:%SZ)
           gh release list -R "$GITHUB_REPOSITORY" --limit 200 --json tagName,createdAt \
-            --jq '[.[] | select(.tagName | startswith("libmpv-"))] | sort_by(.createdAt) | reverse | .[5:] | .[] | select(.createdAt < "'"$cutoff"'") | .tagName' |
+            --jq '[.[] | select(.tagName | test("^libmpv-[0-9]{8}-"))] | sort_by(.createdAt) | reverse | .[5:] | .[] | select(.createdAt < "'"$cutoff"'") | .tagName' |
           while read -r tag; do
             echo "Removing $tag"
             gh release delete "$tag" -R "$GITHUB_REPOSITORY" --yes --cleanup-tag
