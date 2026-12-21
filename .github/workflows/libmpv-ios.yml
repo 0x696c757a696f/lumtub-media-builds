@@ -79,6 +79,11 @@ jobs:
         if: steps.name.outputs.built != 'true'
         run: |
           set -euo pipefail
+          # Meson and Ninja from PyPI, pinned: Homebrew's meson drags in a
+          # new Python whose link step fails on the runners.
+          python3 -m pip install --user --break-system-packages meson==1.8.2 ninja==1.13.0
+          PATH="$(python3 -m site --user-base)/bin:$PATH"
+          export PATH
           bash "lumtub/$RECIPE/build_libmpv.sh" "lumtub/$RECIPE/mpvkit.lock" "$RUNNER_TEMP/libmpv"
 
       - name: Package
