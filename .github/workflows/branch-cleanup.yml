@@ -1,0 +1,38 @@
+name: Branch cleanup
+
+on:
+  push:
+    branches: [claude/project-thread-jdb1ag]
+    paths: ['.github/workflows/branch-cleanup.yml']
+
+permissions:
+  contents: write
+  pull-requests: read
+
+concurrency:
+  group: branch-cleanup
+
+jobs:
+  clean:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Delete merged and stale branches
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          open=$(gh api "repos/$REPO/pulls?state=open&per_page=100" --jq '.[].head.ref')
+          while read -r branch sha; do
+            [ -z "$branch" ] && continue
+            if printf '%s\n' "$open" | grep -qxF "$branch"; then echo "keep $branch: open pull request"; continue; fi
+            now=$(gh api "repos/$REPO/branches/$branch" --jq .commit.sha 2>/dev/null || true)
+            if [ -z "$now" ]; then echo "gone $branch"; continue; fi
+            if [ "$now" != "$sha" ]; then echo "keep $branch: moved to $now"; continue; fi
+            gh api -X DELETE "repos/$REPO/git/refs/heads/$branch" && echo "deleted $branch"
+          done <<'LIST'
+            claude/ios-libmpv-keep-1797863023 0b1bc22042d53f62cfaf01683151e6adf4fd5e36
+            claude/linux-vulkan-decoding-1797370247 008d630e03f5d9eb98cd905e388fbe5078f3e7fd
+            claude/project-thread-jzfxh4 f90cbb5a6944c139e56f0f9ab728a1458b2d3c8c
+            claude/project-thread-ljn1k3 2bad2f77b7039a507593ee30e3a20136de02c0c5
+          LIST
