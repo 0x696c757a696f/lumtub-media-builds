@@ -308,8 +308,14 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Could not unpack libmpv-2.dll.' }
           Write-Host ("libmpv-2.dll: {0:N1} MiB" -f ((Get-Item (Join-Path $check 'libmpv-2.dll')).Length / 1MB))
           Set-Location $check
-          & .\check.exe 'https://raw.githubusercontent.com/mpv-player/mpv/master/README.md' h264-aac.mp4 vp9-opus.webm av1-aac.mp4 hls.m3u8
-          if ($LASTEXITCODE -ne 0) { throw "check.exe failed ($LASTEXITCODE)." }
+          # The address is a site's, which has answered 503 for a while before:
+          # a DLL that cannot read https fails every time.
+          foreach ($wait in 0, 60, 180) {
+            Start-Sleep -Seconds $wait
+            & .\check.exe 'https://raw.githubusercontent.com/mpv-player/mpv/master/README.md' h264-aac.mp4 vp9-opus.webm av1-aac.mp4 hls.m3u8
+            if ($LASTEXITCODE -eq 0) { exit 0 }
+          }
+          throw "check.exe failed ($LASTEXITCODE)."
 
   android:
     name: Android
@@ -330,12 +336,25 @@ jobs:
       tag: ${{ needs.params.outputs.tag }}
       runner: ${{ inputs.apple_runner || 'macos-15-intel' }}
 
+  # GitHub cancels a job it finds no machine for within about 15 minutes,
+  # which for days on end kept every platform's build unpublished. The other
+  # kind of Mac builds the same.
+  apple-again:
+    name: Apple, second try
+    needs: [params, apple]
+    if: ${{ !cancelled() && needs.apple.result == 'cancelled' }}
+    uses: ./.github/workflows/libmpv-apple.yml
+    with:
+      mpv_commit: ${{ needs.params.outputs.commit }}
+      tag: ${{ needs.params.outputs.tag }}
+      runner: ${{ inputs.apple_runner == 'macos-15' && 'macos-15-intel' || 'macos-15' }}
+
   release:
     name: Publish
-    needs: [params, linux, windows, windows-check, android, apple]
+    needs: [params, linux, windows, windows-check, android, apple, apple-again]
     if: >-
-      always() && needs.params.outputs.release == 'true' && needs.params.outputs.build == 'true' &&
-      needs.linux.result == 'success' && needs.windows.result == 'success' && needs.windows-check.result == 'success' && needs.android.result == 'success' && needs.apple.result == 'success' && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled')
+      !cancelled() && needs.params.outputs.release == 'true' && needs.params.outputs.build == 'true' &&
+      needs.linux.result == 'success' && needs.windows.result == 'success' && needs.windows-check.result == 'success' && needs.android.result == 'success' && (needs.apple.result == 'success' || needs.apple-again.result == 'success')
     runs-on: ubuntu-24.04
     permissions:
       contents: write
