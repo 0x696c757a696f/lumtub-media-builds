@@ -30,16 +30,20 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  build:
-    name: libmpv iOS arm64
-    # Intel runners: Apple silicon ones were often unavailable for hours.
-    runs-on: macos-15-intel
-    permissions:
-      contents: write
-    env:
+  # A Mac is asked for only when there is something to build: most days there
+  # is nothing, and the run failed all the same when no Mac was free.
+  name:
+    name: Look for the release
+    runs-on: ubuntu-24.04
+    env: &env
       RECIPE: vendor/media_kit_libs_ios_video/ios
+    outputs:
+      tag: ${{ steps.name.outputs.tag }}
+      built: ${{ steps.name.outputs.built }}
+      commit: ${{ steps.recipe.outputs.commit }}
     steps:
       - name: Read the recipe from Lumtub
+        id: recipe
         env:
           REF: ${{ inputs.lumtub_ref || 'main' }}
         run: |
@@ -51,6 +55,7 @@ jobs:
           git sparse-checkout set --no-cone "/$RECIPE/"
           git fetch -q --depth 1 --filter=blob:none origin -- "$REF"
           git checkout -q FETCH_HEAD
+          echo "commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
           git log -1 --format='Lumtub %H'
           ls -la "$RECIPE" "$RECIPE/patch"
 
@@ -75,8 +80,33 @@ jobs:
             echo "Building $tag."
           fi
 
+  build:
+    name: libmpv iOS arm64
+    needs: name
+    if: needs.name.outputs.built == 'false'
+    # Intel runners: Apple silicon ones were often unavailable for hours. The
+    # second attempt (retry.yml) asks for the other kind.
+    runs-on: ${{ github.run_attempt == 2 && 'macos-15' || 'macos-15-intel' }}
+    permissions:
+      contents: write
+    env: *env
+    steps:
+      - name: Read the recipe from Lumtub
+        env:
+          REF: ${{ needs.name.outputs.commit }}
+        run: |
+          set -euo pipefail
+          [[ $REF =~ ^[0-9A-Za-z._/-]{1,100}$ ]] || { echo "Unexpected ref: $REF"; exit 1; }
+          git init -q lumtub
+          cd lumtub
+          git remote add origin https://github.com/0x696c757a696f/lumtub.git
+          git sparse-checkout set --no-cone "/$RECIPE/"
+          git fetch -q --depth 1 --filter=blob:none origin -- "$REF"
+          git checkout -q FETCH_HEAD
+          git log -1 --format='Lumtub %H'
+          ls -la "$RECIPE" "$RECIPE/patch"
+
       - name: Build libmpv
-        if: steps.name.outputs.built != 'true'
         run: |
           set -euo pipefail
           # Meson and Ninja from PyPI, pinned: Homebrew's meson drags in a
@@ -87,9 +117,8 @@ jobs:
           bash "lumtub/$RECIPE/build_libmpv.sh" "lumtub/$RECIPE/mpvkit.lock" "$RUNNER_TEMP/libmpv"
 
       - name: Package
-        if: steps.name.outputs.built != 'true'
         env:
-          TAG: ${{ steps.name.outputs.tag }}
+          TAG: ${{ needs.name.outputs.tag }}
         run: |
           set -euo pipefail
           mkdir -p dist
@@ -97,10 +126,9 @@ jobs:
           (cd dist && shasum -a 256 -- "$TAG.tar.gz" | tee "$TAG.tar.gz.sha256")
 
       - name: Publish
-        if: steps.name.outputs.built != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ steps.name.outputs.tag }}
+          TAG: ${{ needs.name.outputs.tag }}
         run: |
           set -euo pipefail
           lumtub=$(git -C lumtub rev-parse HEAD)

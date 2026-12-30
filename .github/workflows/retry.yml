@@ -1,12 +1,12 @@
 name: Second attempt
 
 # Runs the failed jobs of a daily or hand-started libmpv build once more: a
-# download that had a bad moment, or no Mac free (libmpv.yml then asks for the
-# other kind). A build someone cancels ends as cancelled and is left alone.
+# download that had a bad moment, or no Mac free (the second attempt asks for
+# the other kind). A build someone cancels ends as cancelled and is left alone.
 
 on:
   workflow_run:
-    workflows: [libmpv]
+    workflows: [libmpv, libmpv iOS]
     types: [completed]
 
 permissions: {}
