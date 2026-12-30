@@ -334,28 +334,17 @@ jobs:
     with:
       mpv_commit: ${{ needs.params.outputs.commit }}
       tag: ${{ needs.params.outputs.tag }}
-      runner: ${{ inputs.apple_runner || 'macos-15-intel' }}
-
-  # GitHub cancels a job it finds no machine for within about 15 minutes,
-  # which for days on end kept every platform's build unpublished; out of a
-  # called workflow that arrives as a failure. The other kind of Mac builds
-  # the same.
-  apple-again:
-    name: Apple, second try
-    needs: [params, apple]
-    if: ${{ !cancelled() && (needs.apple.result == 'cancelled' || needs.apple.result == 'failure') }}
-    uses: ./.github/workflows/libmpv-apple.yml
-    with:
-      mpv_commit: ${{ needs.params.outputs.commit }}
-      tag: ${{ needs.params.outputs.tag }}
-      runner: ${{ inputs.apple_runner == 'macos-15' && 'macos-15-intel' || 'macos-15' }}
+      # GitHub gives a job up when it finds no machine for it within 15
+      # minutes, for days on end with one kind of Mac: the second attempt
+      # (retry.yml) asks for the other kind, which builds the same.
+      runner: ${{ github.run_attempt == 2 && (inputs.apple_runner == 'macos-15' && 'macos-15-intel' || 'macos-15') || inputs.apple_runner || 'macos-15-intel' }}
 
   release:
     name: Publish
-    needs: [params, linux, windows, windows-check, android, apple, apple-again]
+    needs: [params, linux, windows, windows-check, android, apple]
     if: >-
-      !cancelled() && needs.params.outputs.release == 'true' && needs.params.outputs.build == 'true' &&
-      needs.linux.result == 'success' && needs.windows.result == 'success' && needs.windows-check.result == 'success' && needs.android.result == 'success' && (needs.apple.result == 'success' || needs.apple-again.result == 'success')
+      always() && needs.params.outputs.release == 'true' && needs.params.outputs.build == 'true' &&
+      needs.linux.result == 'success' && needs.windows.result == 'success' && needs.windows-check.result == 'success' && needs.android.result == 'success' && needs.apple.result == 'success' && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled')
     runs-on: ubuntu-24.04
     permissions:
       contents: write
