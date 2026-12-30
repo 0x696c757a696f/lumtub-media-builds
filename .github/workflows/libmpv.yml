@@ -337,12 +337,13 @@ jobs:
       runner: ${{ inputs.apple_runner || 'macos-15-intel' }}
 
   # GitHub cancels a job it finds no machine for within about 15 minutes,
-  # which for days on end kept every platform's build unpublished. The other
-  # kind of Mac builds the same.
+  # which for days on end kept every platform's build unpublished; out of a
+  # called workflow that arrives as a failure. The other kind of Mac builds
+  # the same.
   apple-again:
     name: Apple, second try
     needs: [params, apple]
-    if: ${{ !cancelled() && needs.apple.result == 'cancelled' }}
+    if: ${{ !cancelled() && (needs.apple.result == 'cancelled' || needs.apple.result == 'failure') }}
     uses: ./.github/workflows/libmpv-apple.yml
     with:
       mpv_commit: ${{ needs.params.outputs.commit }}
